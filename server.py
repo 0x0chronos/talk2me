@@ -59,22 +59,17 @@ def verify_password(password: str, salt: str, expected_hash: str) -> bool:
     return secrets.compare_digest(key, expected_hash)
 
 
-def local_url(s, publish_video_edits=False):
-    def replace(match):
-        name = os.path.basename(match.group(0).split("?")[0])
-        if publish_video_edits and name in media_store.VIDEO_EDITS:
-            name = media_store.VIDEO_RELEASE + name
-        return "/m/" + name
-    return URL_RE.sub(replace, s)
+def local_url(s):
+    return URL_RE.sub(lambda m: "/m/" + os.path.basename(m.group(0).split("?")[0]), s)
 
 
-def rewrite(o, publish_video_edits=False):
+def rewrite(o):
     if isinstance(o, dict):
-        return {k: rewrite(v, publish_video_edits) for k, v in o.items()}
+        return {k: rewrite(v) for k, v in o.items()}
     if isinstance(o, list):
-        return [rewrite(v, publish_video_edits) for v in o]
+        return [rewrite(v) for v in o]
     if isinstance(o, str):
-        return local_url(o, publish_video_edits)
+        return local_url(o)
     return o
 
 
@@ -301,7 +296,7 @@ def load_item(iid, prepare_visuals=False):
     meta = ITEMS.get(iid)
     if not meta:
         return None
-    d = rewrite(read_json(meta["path"]), publish_video_edits=prepare_visuals)
+    d = rewrite(read_json(meta["path"]))
     out = {
         "id": iid,
         "kind": meta["kind"],
@@ -330,8 +325,8 @@ def load_item(iid, prepare_visuals=False):
     refs = set(re.findall(r'/m/([^\s"<>]+)', json.dumps(out, ensure_ascii=False)))
     if prepare_visuals:
         ordered = sorted(refs, key=lambda name: not name.lower().endswith('.mp4'))
-        media_store.prepare_visuals(media_store.media_key(name) for name in ordered)
-    missing = sum(media_store.media_entry(media_store.media_key(name)) is None for name in refs)
+        media_store.prepare_visuals('media_all/' + name for name in ordered)
+    missing = sum("media_all/" + name not in media_store.INDEX for name in refs)
     out['availability'] = {'total': len(refs), 'missing': missing}
     out['estimatedMinutes'] = max(1, round(len(out['contents']) * 0.7 + len(out['exercises']) * 0.5))
     return out
@@ -622,25 +617,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         for prefix, directory in (("/m/", "media_all/"), ("/media/images/", "media/images/")):
             if path.startswith(prefix):
                 name = urllib.parse.unquote(path[len(prefix):])
-                key = media_store.media_key(name) if prefix == "/m/" else directory + name
-                is_released_video = key.startswith(media_store.VIDEO_RELEASE)
-                if media_store.media_entry(key) is None and not is_released_video:
+                key = directory + name
+                if key not in media_store.INDEX:
                     return self.send_error(404)
                 try:
                     with media_store.media_file(key) as cached:
                         return self.serve_file(cached, cache=True, filename=name, private_cache=True)
                 except OSError:
-                    if is_released_video:
-                        original = name.removeprefix(media_store.VIDEO_RELEASE)
-                        if "media_all/" + original not in media_store.INDEX:
-                            return self.send_error(404)
-                        self._has_cache_control = True
-                        self.send_response(307)
-                        self.send_header("Location", "/m/" + urllib.parse.quote(original, safe=""))
-                        self.send_header("Cache-Control", "private, no-store")
-                        self.send_header("Content-Length", "0")
-                        self.end_headers()
-                        return
                     return self.send_json({"error": "Mídia temporariamente indisponível. Tente novamente."}, 503, headers={"Retry-After": "5"})
 
         target = os.path.join(STATIC_DIR, "index.html") if path in ("/", "") else \

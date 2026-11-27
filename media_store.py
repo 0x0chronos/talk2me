@@ -14,13 +14,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 INDEX = json.loads((ROOT / 'media-index.json').read_text(encoding='utf8'))
-VIDEO_RELEASE = 'video-edits-v1/'
-VIDEO_MANIFEST = ROOT / 'video-edits-v1.json'
-VIDEO_EDITS = (
-    json.loads(VIDEO_MANIFEST.read_text(encoding='utf8'))
-    if VIDEO_MANIFEST.is_file() and os.getenv('TALK2ME_VIDEO_EDITS', '1') == '1'
-    else {}
-)
 CACHE = Path(os.getenv('TALK2ME_CACHE_DIR', ROOT / '.drive-cache')).resolve()
 PACKAGED_VISUALS = Path("/opt/talk2me-visuals")
 PACKAGED_AUDIO = Path("/opt/talk2me-audio")
@@ -88,39 +81,11 @@ def download(key, dest, size, digest):
         os.replace(part, dest)
         verified[dest] = (dest.stat().st_mtime_ns, digest)
 
-def edited_video(key):
-    directory, _, name = key.rpartition('/')
-    if directory == 'media_all' and name.endswith('.mp4') and key in INDEX:
-        path = ROOT / 'media' / 'video-edits' / name
-        if path.is_file():
-            return path
-    return None
-
-
-def media_key(name):
-    return name if name.startswith(VIDEO_RELEASE) else 'media_all/' + name
-
-
-def media_entry(key):
-    if key.startswith(VIDEO_RELEASE):
-        return VIDEO_EDITS.get(key.removeprefix(VIDEO_RELEASE))
-    return INDEX.get(key)
-
-
 @contextmanager
 def media_file(key):
-    entry = media_entry(key)
-    if entry is None:
+    if key not in INDEX:
         raise FileNotFoundError(key)
-    is_release = key.startswith(VIDEO_RELEASE)
-    original_key = 'media_all/' + key.removeprefix(VIDEO_RELEASE) if is_release else key
-    edited = edited_video(original_key)
-    if is_release and edited is not None and not valid(edited, *entry):
-        edited = None
-    if edited is not None:
-        yield edited
-        return
-    size, digest = entry
+    size, digest = INDEX[key]
     bundled = ROOT / 'public' / 'audio-ti' / Path(key).name
     if valid(bundled, size, digest):
         yield bundled
@@ -189,7 +154,7 @@ def prepare_visuals(keys):
     global _warm_thread
     with LOCK:
         for key in keys:
-            if media_entry(key) is None or key in _warming or key.endswith('.mp3'):
+            if key not in INDEX or key in _warming or key.endswith('.mp3'):
                 continue
             try:
                 _warm_queue.put_nowait(key)
