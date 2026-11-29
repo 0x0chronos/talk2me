@@ -39,7 +39,15 @@ WORKDIR /app
 # Copia arquivos da aplicação
 COPY deploy/build_speech.py deploy/build_speech.py
 RUN python deploy/build_speech.py
-COPY db.py server.py accounts.py media_store.py media-index.json entrypoint.sh ./
+COPY db.py server.py accounts.py media_store.py media-index.json video-edits-v1.json entrypoint.sh ./
+# Check that the existing Drive credential can read the new release before deploying it.
+RUN --mount=type=secret,id=audio-drive_b64 --mount=type=tmpfs,target=/run/video-build \
+    set -eu; \
+    if [ -f /run/secrets/audio-drive_b64 ]; then \
+      base64 -d /run/secrets/audio-drive_b64 > /run/video-build/rclone.conf; \
+      RCLONE_CONFIG=/run/video-build/rclone.conf TALK2ME_CACHE_DIR=/run/video-build/cache \
+        python -B -c 'import media_store as m; names = sorted(m.VIDEO_EDITS, key=lambda name: m.VIDEO_EDITS[name][0]); assert names; sample = names[0]; m.download(m.VIDEO_RELEASE + sample, m.CACHE / "sample.mp4", *m.VIDEO_EDITS[sample]); print("Edited video verified in Drive")'; \
+    fi
 COPY public/ public/
 COPY dumped_content/ dumped_content/
 
