@@ -71,7 +71,7 @@ def evict():
             verified.pop(path, None)
             total -= size
 
-def download(key, dest, size, digest):
+def download(key, dest, size, digest, *, diagnostics=False):
     CACHE.mkdir(parents=True, exist_ok=True)
     with SLOTS, tempfile.TemporaryDirectory(dir=CACHE, prefix='fetch-') as tmp:
         part = Path(tmp) / 'payload'
@@ -81,7 +81,10 @@ def download(key, dest, size, digest):
             # Fetch ranges of large originals concurrently into the same temporary file.
             command.extend(['--multi-thread-cutoff', '32M', '--multi-thread-streams', '3',
                             '--buffer-size', '1M'])
-        subprocess.run(command, check=True, timeout=240, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(
+            command, check=True, timeout=240, stdout=subprocess.DEVNULL,
+            stderr=None if diagnostics else subprocess.DEVNULL,
+        )
         if not valid(part, size, digest):
             raise OSError('Mídia recebida diverge do índice')
         verified.pop(part, None)
